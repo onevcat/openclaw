@@ -584,6 +584,8 @@ export function createHooksRequestHandler(
           model: normalized.value.model ?? null,
           thinking: normalized.value.thinking ?? null,
           timeoutSeconds: normalized.value.timeoutSeconds ?? null,
+          callbackUrl: normalized.value.callback?.url ?? null,
+          callbackBody: normalized.value.callback?.body ?? null,
         },
       });
       const cachedRunId = resolveCachedHookRunId(replayKey, now);
@@ -672,6 +674,8 @@ export function createHooksRequestHandler(
               model: mapped.action.model ?? null,
               thinking: mapped.action.thinking ?? null,
               timeoutSeconds: mapped.action.timeoutSeconds ?? null,
+              callbackUrl: null,
+              callbackBody: null,
             },
           });
           const cachedRunId = resolveCachedHookRunId(replayKey, now);
