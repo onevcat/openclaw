@@ -27,6 +27,8 @@ type AcpClientOptions = {
   serverArgs?: string[];
   serverVerbose?: boolean;
   verbose?: boolean;
+  agentId?: string;
+  sessionKey?: string;
 };
 
 type AcpClientHandle = {
@@ -128,7 +130,11 @@ async function createAcpClient(opts: AcpClientOptions = {}): Promise<AcpClientHa
     stripProviderAuthEnvVars,
     activeSkillEnvKeys: getActiveSkillEnvKeys(),
   });
-  const spawnEnv = resolveAcpClientSpawnEnv(process.env, { stripKeys });
+  const spawnEnv = resolveAcpClientSpawnEnv(process.env, {
+    stripKeys,
+    agentId: opts.agentId,
+    sessionKey: opts.sessionKey,
+  });
   const spawnInvocation = resolveAcpClientSpawnInvocation(
     { serverCommand, serverArgs: effectiveArgs },
     {
