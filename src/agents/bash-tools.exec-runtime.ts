@@ -25,6 +25,7 @@ import {
 } from "../infra/host-env-security.js";
 import { findPathKey, mergePathPrepend, removePathPrepend } from "../infra/path-prepend.js";
 import { enqueueSystemEvent } from "../infra/system-events.js";
+import { resolveOpenClawRuntimeEnv } from "../runtime/openclaw-env.js";
 import { isSubagentSessionKey } from "../sessions/session-key-utils.js";
 import type { ProcessSession } from "./bash-process-registry.js";
 import type { ExecToolDetails } from "./bash-tools.exec-types.js";
@@ -674,6 +675,7 @@ export async function runExecProcess(opts: {
   notifyOnExit: boolean;
   notifyOnExitEmptySuccess?: boolean;
   scopeKey?: string;
+  agentId?: string;
   sessionKey?: string;
   /** `session.mainKey` from the runtime config; snapshotted onto the
    *  ProcessSession so background-exit notifications can remap cron-run
@@ -695,9 +697,13 @@ export async function runExecProcess(opts: {
   const execCommand = opts.execCommand ?? opts.command;
   const diagnosticTarget = opts.sandbox ? "sandbox" : "host";
   const supervisor = getProcessSupervisor();
-  const shellRuntimeEnv: Record<string, string> = {
+  const shellRuntimeEnv: NodeJS.ProcessEnv = {
     ...opts.env,
-    OPENCLAW_SHELL: "exec",
+    ...resolveOpenClawRuntimeEnv({
+      shell: "exec",
+      agentId: opts.agentId,
+      sessionKey: opts.sessionKey,
+    }),
   };
 
   const session: ProcessSession = {
