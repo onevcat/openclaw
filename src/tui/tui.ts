@@ -1180,6 +1180,8 @@ export async function runTui(opts: RunTuiOptions): Promise<TuiResult> {
     tui,
     openOverlay,
     closeOverlay,
+    agentId: () => state.currentAgentId || undefined,
+    sessionKey: () => state.currentSessionKey || undefined,
   });
   updateAutocompleteProvider();
   const submitHandler = createEditorSubmitHandler({
