@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "vitest";
 import { markBackgrounded, resetProcessRegistryForTests } from "./bash-process-registry.js";
 import { runExecProcess } from "./bash-tools.exec-runtime.js";
+import { createExecTool } from "./bash-tools.exec.js";
 import { createProcessTool } from "./bash-tools.process.js";
 
 afterEach(() => {
@@ -112,4 +113,22 @@ test("process send-keys and submit send Enter for pty sessions", async () => {
   });
 
   await waitForSessionCompletion({ processTool, sessionId, expectedText: "submitted" });
+});
+
+test("exec injects agent and session markers in pty mode", async () => {
+  const tool = createExecTool({
+    allowBackground: false,
+    security: "full",
+    ask: "off",
+    sessionKey: "agent:agent1:main",
+  });
+  const result = await tool.execute("toolcall-openclaw-agent-env", {
+    command:
+      "node -e \"process.stdout.write([process.env.OPENCLAW_AGENT_ID || '', process.env.OPENCLAW_SESSION_KEY || ''].join('|'))\"",
+    pty: true,
+  });
+
+  expect(result.details.status).toBe("completed");
+  const text = result.content?.find((item) => item.type === "text")?.text ?? "";
+  expect(text).toContain("agent1|agent:agent1:main");
 });
