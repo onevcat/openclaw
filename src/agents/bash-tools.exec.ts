@@ -1667,6 +1667,7 @@ export function createExecTool(
         notifyOnExit,
         notifyOnExitEmptySuccess,
         scopeKey: defaults?.scopeKey,
+        agentId,
         sessionKey: notifySessionKey,
         timeoutSec: effectiveTimeout,
         onUpdate,
