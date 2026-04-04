@@ -109,6 +109,7 @@ export function createGatewayHooksRequestHandler(params: {
     const jobId = randomUUID();
     const runId = randomUUID();
     const now = Date.now();
+    const sessionTarget = value.sessionMode === "sticky" ? "session:hook" : "isolated";
     const delivery = value.deliver
       ? {
           mode: "announce" as const,
@@ -124,7 +125,7 @@ export function createGatewayHooksRequestHandler(params: {
       createdAtMs: now,
       updatedAtMs: now,
       schedule: { kind: "at", at: new Date(now).toISOString() },
-      sessionTarget: "isolated",
+      sessionTarget,
       wakeMode: value.wakeMode,
       payload: {
         kind: "agentTurn",
