@@ -1,6 +1,7 @@
 import type { OpenClawConfig } from "../config/config.js";
 import type { SessionAcpMeta } from "../config/sessions/types.js";
 import { logVerbose } from "../globals.js";
+import { DEFAULT_ACCOUNT_ID, normalizeAccountId } from "../routing/session-key.js";
 import { getAcpSessionManager } from "./control-plane/manager.js";
 import { resolveAcpAgentFromSessionKey } from "./control-plane/manager.utils.js";
 import { resolveConfiguredAcpBindingSpecBySessionKey } from "./persistent-bindings.resolve.js";
@@ -45,6 +46,42 @@ function sessionMatchesConfiguredBinding(params: {
   return true;
 }
 
+async function closeLegacyDefaultConfiguredBindingSession(params: {
+  cfg: OpenClawConfig;
+  spec: ConfiguredAcpBindingSpec;
+  sessionKey: string;
+  acpManager: ReturnType<typeof getAcpSessionManager>;
+}): Promise<void> {
+  if (normalizeAccountId(params.spec.accountId) === DEFAULT_ACCOUNT_ID) {
+    return;
+  }
+
+  const legacyDefaultSessionKey = buildConfiguredAcpSessionKey({
+    ...params.spec,
+    accountId: DEFAULT_ACCOUNT_ID,
+  });
+  if (legacyDefaultSessionKey === params.sessionKey) {
+    return;
+  }
+
+  const legacyResolution = params.acpManager.resolveSession({
+    cfg: params.cfg,
+    sessionKey: legacyDefaultSessionKey,
+  });
+  if (legacyResolution.kind === "none") {
+    return;
+  }
+
+  await params.acpManager.closeSession({
+    cfg: params.cfg,
+    sessionKey: legacyDefaultSessionKey,
+    reason: "config-binding-account-cutover",
+    clearMeta: false,
+    allowBackendUnavailable: true,
+    requireAcpSession: false,
+  });
+}
+
 export async function ensureConfiguredAcpBindingSession(params: {
   cfg: OpenClawConfig;
   spec: ConfiguredAcpBindingSpec;
@@ -52,6 +89,12 @@ export async function ensureConfiguredAcpBindingSession(params: {
   const sessionKey = buildConfiguredAcpSessionKey(params.spec);
   const acpManager = getAcpSessionManager();
   try {
+    await closeLegacyDefaultConfiguredBindingSession({
+      cfg: params.cfg,
+      spec: params.spec,
+      sessionKey,
+      acpManager,
+    });
     const resolution = acpManager.resolveSession({
       cfg: params.cfg,
       sessionKey,

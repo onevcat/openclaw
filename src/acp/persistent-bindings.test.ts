@@ -14,6 +14,7 @@ const managerMocks = vi.hoisted(() => ({
 }));
 const sessionMetaMocks = vi.hoisted(() => ({
   readAcpSessionEntry: vi.fn(),
+  listAcpSessionEntries: vi.fn(),
 }));
 
 vi.mock("./control-plane/manager.js", () => ({
@@ -26,6 +27,7 @@ vi.mock("./control-plane/manager.js", () => ({
 }));
 vi.mock("./runtime/session-meta.js", () => ({
   readAcpSessionEntry: sessionMetaMocks.readAcpSessionEntry,
+  listAcpSessionEntries: sessionMetaMocks.listAcpSessionEntries,
 }));
 
 type PersistentBindingsModule = Pick<
@@ -405,6 +407,7 @@ beforeEach(async () => {
   managerMocks.initializeSession.mockReset().mockResolvedValue(undefined);
   managerMocks.updateSessionRuntimeOptions.mockReset().mockResolvedValue(undefined);
   sessionMetaMocks.readAcpSessionEntry.mockReset().mockReturnValue(undefined);
+  sessionMetaMocks.listAcpSessionEntries.mockReset().mockResolvedValue([]);
   persistentBindingsResolveModule = await import("./persistent-bindings.resolve.js");
   lifecycleBindingsModule = await import("./persistent-bindings.lifecycle.js");
   persistentBindings = {
@@ -926,6 +929,58 @@ describe("ensureConfiguredAcpBindingSession", () => {
     expect(managerMocks.initializeSession).toHaveBeenCalledWith(
       expect.objectContaining({
         agent: "codex",
+      }),
+    );
+  });
+
+  it("closes legacy default-account configured binding sessions during account-scoped cutover", async () => {
+    const spec = createDiscordPersistentSpec({
+      accountId: "onevtail",
+      conversationId: "1480165432601350164",
+      agentId: "claude",
+      cwd: "/Users/onevcat/.openclaw/workspace-onevtail",
+    });
+    const legacyDefaultSessionKey = buildConfiguredAcpSessionKey({
+      ...spec,
+      accountId: "default",
+    });
+    managerMocks.resolveSession.mockImplementation(({ sessionKey }: { sessionKey: string }) => {
+      if (sessionKey === legacyDefaultSessionKey) {
+        return {
+          kind: "ready",
+          sessionKey,
+          meta: {
+            backend: "acpx",
+            agent: "claude",
+            runtimeSessionName: "legacy-default-session",
+            mode: "persistent",
+            runtimeOptions: { cwd: "/Users/onevcat/.openclaw/workspace" },
+            state: "idle",
+            lastActivityAt: Date.now(),
+          },
+        };
+      }
+      return { kind: "none" };
+    });
+
+    const ensured = await persistentBindings.ensureConfiguredAcpBindingSession({
+      cfg: baseCfg,
+      spec,
+    });
+
+    expect(ensured.ok).toBe(true);
+    expect(managerMocks.closeSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionKey: legacyDefaultSessionKey,
+        reason: "config-binding-account-cutover",
+        clearMeta: false,
+      }),
+    );
+    expect(managerMocks.initializeSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionKey: buildConfiguredAcpSessionKey(spec),
+        agent: "claude",
+        cwd: "/Users/onevcat/.openclaw/workspace-onevtail",
       }),
     );
   });
