@@ -611,6 +611,7 @@ export async function runExecProcess(opts: {
    *  the "global" queue instead of agent-main. */
   sessionScope?: "per-sender" | "global";
   notifyDeliveryContext?: DeliveryContext;
+  sessionId?: string;
   timeoutSec: number | null;
   onUpdate?: (partialResult: AgentToolResult<ExecToolDetails>) => void;
 }): Promise<ExecProcessHandle> {
@@ -625,6 +626,7 @@ export async function runExecProcess(opts: {
       shell: "exec",
       agentId: opts.agentId,
       sessionKey: opts.sessionKey,
+      sessionId: opts.sessionId,
     }),
   };
 
