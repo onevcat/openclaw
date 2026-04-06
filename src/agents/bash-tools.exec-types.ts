@@ -54,6 +54,8 @@ export type ExecToolDefaults = {
   sessionScope?: "per-sender" | "global";
   /** Start-time routing policy for detached exec system events. */
   eventRouting?: EventSessionRoutingPolicy;
+  /** Stable OpenClaw conversation UUID for this run (if available). */
+  sessionId?: string;
   messageProvider?: string;
   currentChannelId?: string;
   currentThreadTs?: string;
