@@ -29,6 +29,7 @@ type AcpClientOptions = {
   verbose?: boolean;
   agentId?: string;
   sessionKey?: string;
+  sessionId?: string;
 };
 
 type AcpClientHandle = {
@@ -134,6 +135,7 @@ async function createAcpClient(opts: AcpClientOptions = {}): Promise<AcpClientHa
     stripKeys,
     agentId: opts.agentId,
     sessionKey: opts.sessionKey,
+    sessionId: opts.sessionId,
   });
   const spawnInvocation = resolveAcpClientSpawnInvocation(
     { serverCommand, serverArgs: effectiveArgs },
