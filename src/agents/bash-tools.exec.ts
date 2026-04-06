@@ -1264,6 +1264,7 @@ export function createExecTool(
     accountId: defaults?.accountId,
     threadId: defaults?.currentThreadTs,
   });
+  const notifySessionId = normalizeOptionalString(defaults?.sessionId);
   const approvalRunningNoticeMs = resolveApprovalRunningNoticeMs(defaults?.approvalRunningNoticeMs);
   // Derive agentId only when sessionKey is an agent session key.
   const parsedAgentSession = parseAgentSessionKey(defaults?.sessionKey);
@@ -1768,6 +1769,7 @@ export function createExecTool(
         sessionScope: defaults?.sessionScope,
         eventRouting: defaults?.eventRouting,
         notifyDeliveryContext,
+        sessionId: notifySessionId,
         timeoutSec: effectiveTimeout,
         onUpdate,
       });
