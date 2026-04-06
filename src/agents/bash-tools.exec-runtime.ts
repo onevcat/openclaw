@@ -512,6 +512,7 @@ export async function runExecProcess(opts: {
   agentId?: string;
   sessionKey?: string;
   notifyDeliveryContext?: DeliveryContext;
+  sessionId?: string;
   timeoutSec: number | null;
   onUpdate?: (partialResult: AgentToolResult<ExecToolDetails>) => void;
 }): Promise<ExecProcessHandle> {
@@ -525,6 +526,7 @@ export async function runExecProcess(opts: {
       shell: "exec",
       agentId: opts.agentId,
       sessionKey: opts.sessionKey,
+      sessionId: opts.sessionId,
     }),
   };
 
