@@ -689,6 +689,7 @@ export async function runExecProcess(opts: {
   /** Start-time routing policy for detached exec system events. */
   eventRouting?: EventSessionRoutingPolicy;
   notifyDeliveryContext?: DeliveryContext;
+  sessionId?: string;
   timeoutSec: number | null;
   onUpdate?: (partialResult: AgentToolResult<ExecToolDetails>) => void;
 }): Promise<ExecProcessHandle> {
@@ -703,6 +704,7 @@ export async function runExecProcess(opts: {
       shell: "exec",
       agentId: opts.agentId,
       sessionKey: opts.sessionKey,
+      sessionId: opts.sessionId,
     }),
   };
 
