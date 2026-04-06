@@ -4,6 +4,7 @@ import {
   materializeWindowsSpawnProgram,
   resolveWindowsSpawnProgram,
 } from "../plugin-sdk/windows-spawn.js";
+import { resolveOpenClawRuntimeEnv } from "../runtime/openclaw-env.js";
 import {
   listKnownProviderAuthEnvVarNames,
   omitEnvKeysCaseInsensitive,
@@ -152,6 +153,9 @@ export async function resolvePermissionRequest(
 
 type AcpClientSpawnEnvOptions = {
   stripKeys?: Iterable<string>;
+  agentId?: string;
+  sessionKey?: string;
+  sessionId?: string;
 };
 
 export function resolveAcpClientSpawnEnv(
@@ -159,7 +163,15 @@ export function resolveAcpClientSpawnEnv(
   options: AcpClientSpawnEnvOptions = {},
 ): NodeJS.ProcessEnv {
   const env = omitEnvKeysCaseInsensitive(baseEnv, options.stripKeys ?? []);
-  env.OPENCLAW_SHELL = "acp-client";
+  Object.assign(
+    env,
+    resolveOpenClawRuntimeEnv({
+      shell: "acp-client",
+      agentId: options.agentId,
+      sessionKey: options.sessionKey,
+      sessionId: options.sessionId,
+    }),
+  );
   return env;
 }
 
