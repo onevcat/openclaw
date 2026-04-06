@@ -38,6 +38,8 @@ export type ExecToolDefaults = {
    *  so the cron-run remap can route global-scope agents to the "global"
    *  queue instead of agent-main. */
   sessionScope?: "per-sender" | "global";
+  /** Stable OpenClaw conversation UUID for this run (if available). */
+  sessionId?: string;
   messageProvider?: string;
   currentChannelId?: string;
   currentThreadTs?: string;
