@@ -620,7 +620,7 @@ export async function runExecProcess(opts: {
   const execCommand = opts.execCommand ?? opts.command;
   const diagnosticTarget = opts.sandbox ? "sandbox" : "host";
   const supervisor = getProcessSupervisor();
-  const shellRuntimeEnv: NodeJS.ProcessEnv = {
+  const shellRuntimeEnv: Record<string, string> = {
     ...opts.env,
     ...resolveOpenClawRuntimeEnv({
       shell: "exec",
