@@ -32,6 +32,11 @@ import {
 
 export const ACPX_BACKEND_ID = "acpx";
 
+const RUNTIME_ENV_SHELL = "acpx-runtime";
+const RUNTIME_ENV_KEYS = ["OPENCLAW_AGENT_ID", "OPENCLAW_SESSION_KEY", "OPENCLAW_SHELL"] as const;
+
+type RuntimeEnvPatch = Partial<Record<(typeof RUNTIME_ENV_KEYS)[number], string>>;
+
 type AcpSessionStore = AcpRuntimeOptions["sessionStore"];
 type AcpSessionRecord = Parameters<AcpSessionStore["save"]>[0];
 type AcpLoadedSessionRecord = Awaited<ReturnType<AcpSessionStore["load"]>>;
@@ -101,6 +106,59 @@ async function readCodexWrapperStderrTail(params: {
   } catch {
     return "";
   }
+}
+
+function asTrimmedString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function toOpenClawAgentId(value?: string): string | undefined {
+  const trimmed = asTrimmedString(value);
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed === "default" || trimmed === "onevclaw") {
+    return "main";
+  }
+  if (trimmed === "main" || trimmed === "onevpaw" || trimmed === "onevtail") {
+    return trimmed;
+  }
+  return undefined;
+}
+
+function deriveAgentFromSessionKey(sessionKey?: string): string | undefined {
+  const match = asTrimmedString(sessionKey).match(/^agent:([^:]+):/i);
+  return asTrimmedString(match?.[1]) || undefined;
+}
+
+function resolveOpenClawAgentId(params: {
+  sessionKey?: string;
+  runtimeAgent?: string;
+}): string | undefined {
+  const sessionKey = asTrimmedString(params.sessionKey);
+  const bindingMatch = sessionKey.match(/^agent:[^:]+:acp:binding:[^:]+:([^:]+):/i);
+  const fromBindingAccount = toOpenClawAgentId(asTrimmedString(bindingMatch?.[1]));
+  const fromSessionKey = toOpenClawAgentId(deriveAgentFromSessionKey(sessionKey));
+  const fromRuntimeAgent = toOpenClawAgentId(params.runtimeAgent);
+  return fromBindingAccount || fromSessionKey || fromRuntimeAgent;
+}
+
+function buildRuntimeEnvPatch(params: {
+  sessionKey?: string;
+  runtimeAgent?: string;
+}): RuntimeEnvPatch {
+  const patch: RuntimeEnvPatch = {
+    OPENCLAW_SHELL: RUNTIME_ENV_SHELL,
+  };
+  const sessionKey = asTrimmedString(params.sessionKey);
+  const resolvedAgentId = resolveOpenClawAgentId(params);
+  if (resolvedAgentId) {
+    patch.OPENCLAW_AGENT_ID = resolvedAgentId;
+  }
+  if (sessionKey) {
+    patch.OPENCLAW_SESSION_KEY = sessionKey;
+  }
+  return patch;
 }
 
 function readSessionRecordName(record: unknown): string {
@@ -653,6 +711,7 @@ export class AcpxRuntime implements AcpRuntime {
   private readonly processLeaseStore: AcpxProcessLeaseStore | undefined;
   private readonly launchLeaseScope = new AsyncLocalStorage<AcpxLaunchLeaseContext | undefined>();
   private readonly cwd: string;
+  private runtimeEnvTail: Promise<void> = Promise.resolve();
 
   constructor(options: OpenClawAcpxRuntimeOptions, testOptions?: AcpxRuntimeTestOptions) {
     const { openclawProcessCleanup, ...delegateTestOptions } = testOptions ?? {};
@@ -948,77 +1007,51 @@ export class AcpxRuntime implements AcpRuntime {
       resumeSessionId: input.resumeSessionId,
     }));
 
-    if (!codexModelOverride) {
-      return await this.runWithLaunchLease({
+    return this.withPatchedRuntimeEnv(
+      buildRuntimeEnvPatch({
         sessionKey: input.sessionKey,
-        command: stableLaunchCommand,
-        enabled: shouldStartWithLease,
-        run: () =>
-          this.withCodexWrapperDiagnostics({
+        runtimeAgent: input.agent,
+      }),
+      async () => {
+        if (!codexModelOverride) {
+          return await this.runWithLaunchLease({
+            sessionKey: input.sessionKey,
             command: stableLaunchCommand,
-            fallbackCode: "ACP_SESSION_INIT_FAILED",
-            run: () => delegate.ensureSession(input),
-          }),
-      });
-    }
+            enabled: shouldStartWithLease,
+            run: () =>
+              this.withCodexWrapperDiagnostics({
+                command: stableLaunchCommand,
+                fallbackCode: "ACP_SESSION_INIT_FAILED",
+                run: () => delegate.ensureSession(input),
+              }),
+          });
+        }
 
-    const normalizedInput = {
-      ...input,
-      ...(codexAcpSessionModelId(codexModelOverride)
-        ? { model: codexAcpSessionModelId(codexModelOverride) }
-        : {}),
-    };
-    return await this.runWithLaunchLease({
-      sessionKey: input.sessionKey,
-      command: stableLaunchCommand,
-      enabled: shouldStartWithLease,
-      run: () =>
-        this.codexAcpModelOverrideScope.run(codexModelOverride, () =>
-          this.withCodexWrapperDiagnostics({
-            command: stableLaunchCommand,
-            fallbackCode: "ACP_SESSION_INIT_FAILED",
-            run: () => delegate.ensureSession(normalizedInput),
-          }),
-        ),
-    });
+        const normalizedInput = {
+          ...input,
+          ...(codexAcpSessionModelId(codexModelOverride)
+            ? { model: codexAcpSessionModelId(codexModelOverride) }
+            : {}),
+        };
+        return await this.runWithLaunchLease({
+          sessionKey: input.sessionKey,
+          command: stableLaunchCommand,
+          enabled: shouldStartWithLease,
+          run: () =>
+            this.codexAcpModelOverrideScope.run(codexModelOverride, () =>
+              this.withCodexWrapperDiagnostics({
+                command: stableLaunchCommand,
+                fallbackCode: "ACP_SESSION_INIT_FAILED",
+                run: () => delegate.ensureSession(normalizedInput),
+              }),
+            ),
+        });
+      },
+    );
   }
 
-  async *runTurn(input: Parameters<AcpRuntime["runTurn"]>[0]): AsyncIterable<AcpRuntimeEvent> {
-    const command = await this.resolveCommandForHandle(input.handle);
-    const delegate = await this.resolveDelegateForHandle(input.handle);
-    try {
-      for await (const event of delegate.runTurn(input)) {
-        if (
-          event.type !== "error" ||
-          !isCodexAcpCommand(command) ||
-          !isGenericInternalAcpErrorMessage(event.message)
-        ) {
-          yield event;
-          continue;
-        }
-        const stderrTail = await this.readCodexTurnFailureStderr({ handle: input.handle });
-        if (!stderrTail) {
-          yield event;
-          continue;
-        }
-        yield {
-          ...event,
-          code: "ACP_TURN_FAILED",
-          message: `Internal error: ${stderrTail}`,
-        };
-      }
-    } catch (error) {
-      if (!isCodexAcpCommand(command) || !isGenericInternalAcpError(error)) {
-        throw error;
-      }
-      const stderrTail = await this.readCodexTurnFailureStderr({ handle: input.handle });
-      if (!stderrTail) {
-        throw error;
-      }
-      throw new AcpRuntimeError("ACP_TURN_FAILED", `Internal error: ${stderrTail}`, {
-        cause: error,
-      });
-    }
+  runTurn(input: Parameters<AcpRuntime["runTurn"]>[0]): AsyncIterable<AcpRuntimeEvent> {
+    return this.runTurnWithPatchedRuntimeEnv(input);
   }
 
   getCapabilities(): ReturnType<BaseAcpxRuntime["getCapabilities"]> {
@@ -1112,6 +1145,104 @@ export class AcpxRuntime implements AcpRuntime {
     }
     if (closeSucceeded && input.discardPersistentState) {
       this.sessionStore.markFresh(input.handle.sessionKey);
+    }
+  }
+
+  private applyRuntimeEnv(patch: RuntimeEnvPatch): () => void {
+    const previous: Partial<Record<(typeof RUNTIME_ENV_KEYS)[number], string>> = {};
+    for (const key of RUNTIME_ENV_KEYS) {
+      previous[key] = process.env[key];
+      const nextValue = asTrimmedString(patch[key]);
+      if (nextValue) {
+        process.env[key] = nextValue;
+      } else {
+        delete process.env[key];
+      }
+    }
+    return () => {
+      for (const key of RUNTIME_ENV_KEYS) {
+        const previousValue = previous[key];
+        if (typeof previousValue === "string") {
+          process.env[key] = previousValue;
+        } else {
+          delete process.env[key];
+        }
+      }
+    };
+  }
+
+  private async acquirePatchedRuntimeEnv(patch: RuntimeEnvPatch): Promise<() => void> {
+    const waitForPrevious = this.runtimeEnvTail;
+    let releaseQueue: (() => void) | undefined;
+    this.runtimeEnvTail = new Promise<void>((resolve) => {
+      releaseQueue = resolve;
+    });
+    await waitForPrevious;
+    const restore = this.applyRuntimeEnv(patch);
+    return () => {
+      restore();
+      releaseQueue?.();
+    };
+  }
+
+  private async withPatchedRuntimeEnv<T>(
+    patch: RuntimeEnvPatch,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const release = await this.acquirePatchedRuntimeEnv(patch);
+    try {
+      return await run();
+    } finally {
+      release();
+    }
+  }
+
+  private async *runTurnWithPatchedRuntimeEnv(
+    input: Parameters<AcpRuntime["runTurn"]>[0],
+  ): AsyncIterable<AcpRuntimeEvent> {
+    const release = await this.acquirePatchedRuntimeEnv(
+      buildRuntimeEnvPatch({
+        sessionKey: input.handle.sessionKey,
+      }),
+    );
+    try {
+      const command = await this.resolveCommandForHandle(input.handle);
+      const delegate = await this.resolveDelegateForHandle(input.handle);
+      try {
+        for await (const event of delegate.runTurn(input)) {
+          if (
+            event.type !== "error" ||
+            !isCodexAcpCommand(command) ||
+            !isGenericInternalAcpErrorMessage(event.message)
+          ) {
+            yield event;
+            continue;
+          }
+          const stderrTail = await this.readCodexTurnFailureStderr({ handle: input.handle });
+          if (!stderrTail) {
+            yield event;
+            continue;
+          }
+          yield {
+            ...event,
+            code: "ACP_TURN_FAILED",
+            message: `Internal error: ${stderrTail}`,
+          };
+        }
+      } catch (error) {
+        if (!isCodexAcpCommand(command) || !isGenericInternalAcpError(error)) {
+          throw error;
+        }
+        const stderrTail = await this.readCodexTurnFailureStderr({ handle: input.handle });
+        if (!stderrTail) {
+          throw error;
+        }
+        throw new AcpRuntimeError("ACP_TURN_FAILED", `Internal error: ${stderrTail}`, {
+          cause: error,
+        });
+      }
+    } finally {
+      release();
     }
   }
 }
