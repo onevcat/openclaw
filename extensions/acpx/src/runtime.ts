@@ -1,4 +1,5 @@
 import {
+  ACPX_BACKEND_ID,
   AcpxRuntime as BaseAcpxRuntime,
   createAcpRuntime,
   createAgentRegistry,
@@ -13,8 +14,6 @@ import {
   type AcpRuntimeStatus,
 } from "acpx/runtime";
 import type { AcpRuntime } from "../runtime-api.js";
-
-export const ACPX_BACKEND_ID = "acpx";
 
 const RUNTIME_ENV_SHELL = "acpx-runtime";
 const RUNTIME_ENV_KEYS = ["OPENCLAW_AGENT_ID", "OPENCLAW_SESSION_KEY", "OPENCLAW_SHELL"] as const;
@@ -274,6 +273,7 @@ export class AcpxRuntime implements AcpxRuntimeLike {
 }
 
 export {
+  ACPX_BACKEND_ID,
   createAcpRuntime,
   createAgentRegistry,
   createFileSessionStore,
