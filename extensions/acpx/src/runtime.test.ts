@@ -25,6 +25,40 @@ const LOCAL_NODE_MODULES_CODEX_COMMAND = `node "${path.resolve(
   "node_modules/@zed-industries/codex-acp/bin/codex-acp.js",
 )}"`;
 
+const RUNTIME_ENV_KEYS = ["OPENCLAW_AGENT_ID", "OPENCLAW_SESSION_KEY", "OPENCLAW_SHELL"] as const;
+
+function captureRuntimeEnv(): Partial<Record<(typeof RUNTIME_ENV_KEYS)[number], string>> {
+  const env: Partial<Record<(typeof RUNTIME_ENV_KEYS)[number], string>> = {};
+  for (const key of RUNTIME_ENV_KEYS) {
+    const value = process.env[key];
+    if (typeof value === "string") {
+      env[key] = value;
+    }
+  }
+  return env;
+}
+
+function restoreRuntimeEnv(
+  snapshot: Partial<Record<(typeof RUNTIME_ENV_KEYS)[number], string>>,
+): void {
+  for (const key of RUNTIME_ENV_KEYS) {
+    const value = snapshot[key];
+    if (typeof value === "string") {
+      process.env[key] = value;
+    } else {
+      delete process.env[key];
+    }
+  }
+}
+
+async function collectEvents<T>(iterable: AsyncIterable<T>): Promise<T[]> {
+  const result: T[] = [];
+  for await (const event of iterable) {
+    result.push(event);
+  }
+  return result;
+}
+
 function makeRuntime(
   baseStore: TestSessionStore,
   options: Partial<ConstructorParameters<typeof AcpxRuntime>[0]> = {},
@@ -42,6 +76,7 @@ function makeRuntime(
     setConfigOption: NonNullable<AcpRuntime["setConfigOption"]>;
     isHealthy(): boolean;
     probeAvailability(): Promise<void>;
+    runTurn: AcpRuntime["runTurn"];
   };
   bridgeSafeDelegate: {
     close: AcpRuntime["close"];
@@ -50,6 +85,7 @@ function makeRuntime(
     setConfigOption: NonNullable<AcpRuntime["setConfigOption"]>;
     isHealthy(): boolean;
     probeAvailability(): Promise<void>;
+    runTurn: AcpRuntime["runTurn"];
   };
 } {
   const runtime = new AcpxRuntime(
@@ -85,6 +121,7 @@ function makeRuntime(
           setConfigOption: NonNullable<AcpRuntime["setConfigOption"]>;
           isHealthy(): boolean;
           probeAvailability(): Promise<void>;
+          runTurn: AcpRuntime["runTurn"];
         };
       }
     ).delegate,
@@ -97,6 +134,7 @@ function makeRuntime(
           setConfigOption: NonNullable<AcpRuntime["setConfigOption"]>;
           isHealthy(): boolean;
           probeAvailability(): Promise<void>;
+          runTurn: AcpRuntime["runTurn"];
         };
       }
     ).bridgeSafeDelegate,
@@ -1813,5 +1851,96 @@ describe("AcpxRuntime fresh reset wrapper", () => {
     expect(runtime.isHealthy()).toBe(true);
     expect(bridgeProbe).toHaveBeenCalledOnce();
     expect(defaultProbe).not.toHaveBeenCalled();
+  });
+
+  it("injects OPENCLAW_* env for ensureSession and restores env afterwards", async () => {
+    const baseStore: TestSessionStore = {
+      load: vi.fn(async () => undefined),
+      save: vi.fn(async () => {}),
+    };
+    const { runtime, delegate } = makeRuntime(baseStore);
+
+    const before = captureRuntimeEnv();
+    process.env.OPENCLAW_AGENT_ID = "orig-agent";
+    process.env.OPENCLAW_SESSION_KEY = "orig-session";
+    process.env.OPENCLAW_SHELL = "orig-shell";
+
+    const seen: Record<string, string | undefined> = {};
+    vi.spyOn(delegate, "ensureSession").mockImplementation(async () => {
+      seen.OPENCLAW_AGENT_ID = process.env.OPENCLAW_AGENT_ID;
+      seen.OPENCLAW_SESSION_KEY = process.env.OPENCLAW_SESSION_KEY;
+      seen.OPENCLAW_SHELL = process.env.OPENCLAW_SHELL;
+      return {
+        sessionKey: "agent:claude:acp:binding:discord:onevtail:channel:123",
+        backend: "acpx",
+        runtimeSessionName: "runtime",
+      };
+    });
+
+    await runtime.ensureSession({
+      sessionKey: "agent:claude:acp:binding:discord:onevtail:channel:123",
+      agent: "claude",
+      mode: "persistent",
+      cwd: "/tmp",
+    });
+
+    expect(seen.OPENCLAW_AGENT_ID).toBe("onevtail");
+    expect(seen.OPENCLAW_SESSION_KEY).toBe("agent:claude:acp:binding:discord:onevtail:channel:123");
+    expect(seen.OPENCLAW_SHELL).toBe("acpx-runtime");
+
+    expect(process.env.OPENCLAW_AGENT_ID).toBe("orig-agent");
+    expect(process.env.OPENCLAW_SESSION_KEY).toBe("orig-session");
+    expect(process.env.OPENCLAW_SHELL).toBe("orig-shell");
+    restoreRuntimeEnv(before);
+  });
+
+  it("keeps OPENCLAW_* env patched during runTurn iteration and restores afterwards", async () => {
+    const baseStore: TestSessionStore = {
+      load: vi.fn(async () => undefined),
+      save: vi.fn(async () => {}),
+    };
+    const { runtime, delegate } = makeRuntime(baseStore);
+
+    const before = captureRuntimeEnv();
+    delete process.env.OPENCLAW_AGENT_ID;
+    delete process.env.OPENCLAW_SESSION_KEY;
+    delete process.env.OPENCLAW_SHELL;
+
+    const seen: Record<string, string | undefined> = {};
+    vi.spyOn(delegate, "runTurn").mockImplementation(async function* () {
+      seen.startAgent = process.env.OPENCLAW_AGENT_ID;
+      seen.startSession = process.env.OPENCLAW_SESSION_KEY;
+      seen.startShell = process.env.OPENCLAW_SHELL;
+      await Promise.resolve();
+      seen.afterAwaitAgent = process.env.OPENCLAW_AGENT_ID;
+      yield {
+        type: "status",
+        text: "ok",
+      };
+    });
+
+    const events = await collectEvents(
+      runtime.runTurn({
+        handle: {
+          sessionKey: "agent:claude:acp:binding:discord:onevtail:channel:456",
+          backend: "acpx",
+          runtimeSessionName: "runtime",
+        },
+        text: "hi",
+        mode: "prompt",
+        requestId: "req-1",
+      }),
+    );
+
+    expect(events).toEqual([{ type: "status", text: "ok" }]);
+    expect(seen.startAgent).toBe("onevtail");
+    expect(seen.startSession).toBe("agent:claude:acp:binding:discord:onevtail:channel:456");
+    expect(seen.startShell).toBe("acpx-runtime");
+    expect(seen.afterAwaitAgent).toBe("onevtail");
+
+    expect(process.env.OPENCLAW_AGENT_ID).toBeUndefined();
+    expect(process.env.OPENCLAW_SESSION_KEY).toBeUndefined();
+    expect(process.env.OPENCLAW_SHELL).toBeUndefined();
+    restoreRuntimeEnv(before);
   });
 });
