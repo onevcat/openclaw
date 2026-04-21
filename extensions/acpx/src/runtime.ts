@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
-import path, { resolve as resolvePath } from "node:path";
+import { homedir } from "node:os";
+import path, { delimiter, join, resolve as resolvePath } from "node:path";
 import {
   AcpxRuntime as BaseAcpxRuntime,
   createAcpRuntime,
@@ -712,6 +713,7 @@ export class AcpxRuntime implements AcpRuntime {
   private readonly launchLeaseScope = new AsyncLocalStorage<AcpxLaunchLeaseContext | undefined>();
   private readonly cwd: string;
   private runtimeEnvTail: Promise<void> = Promise.resolve();
+  private openclawBinInjected = false;
 
   constructor(options: OpenClawAcpxRuntimeOptions, testOptions?: AcpxRuntimeTestOptions) {
     const { openclawProcessCleanup, ...delegateTestOptions } = testOptions ?? {};
@@ -986,6 +988,7 @@ export class AcpxRuntime implements AcpRuntime {
     input: Parameters<AcpRuntime["ensureSession"]>[0],
   ): Promise<AcpRuntimeHandle> {
     assertSupportedRuntimeSessionMode(input.mode);
+    this.ensureOpenClawBinInPath();
     const command = resolveAgentCommandForName({
       agentName: input.agent,
       agentRegistry: this.agentRegistry,
@@ -1244,6 +1247,22 @@ export class AcpxRuntime implements AcpRuntime {
     } finally {
       release();
     }
+  }
+
+  /**
+   * Prepend ~/.openclaw/workspace/bin to PATH (once, persistent) so the git
+   * identity wrapper and gh-guard are reachable by child processes.
+   */
+  private ensureOpenClawBinInPath(): void {
+    if (this.openclawBinInjected) {
+      return;
+    }
+    const ocBin = join(homedir(), ".openclaw", "workspace", "bin");
+    const current = process.env.PATH || "";
+    if (!current.split(delimiter).includes(ocBin)) {
+      process.env.PATH = `${ocBin}${delimiter}${current}`;
+    }
+    this.openclawBinInjected = true;
   }
 }
 
