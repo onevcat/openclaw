@@ -52,7 +52,7 @@ import { isDiscordExecApprovalClientEnabled } from "../exec-approvals.js";
 import { fetchDiscordApplicationId } from "../probe.js";
 import { resolveDiscordProxyFetchForAccount } from "../proxy-fetch.js";
 import { normalizeDiscordToken } from "../token.js";
-import { createDiscordVoiceCommand } from "../voice/command.js";
+// import { createDiscordVoiceCommand } from "../voice/command.js"; // disabled locally
 import {
   createAgentComponentButton,
   createAgentSelectMenu,
@@ -804,6 +804,21 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
     commandSpecs = await appendPluginCommandSpecs({ commandSpecs, runtime, cfg });
   }
   const initialCommandCount = commandSpecs.length;
+  if ((shouldLogVerboseForTesting ?? shouldLogVerbose)()) {
+    runtime.log?.(
+      `discord[${account.accountId}]: diag resolve native=${nativeEnabled} nativeSkills=${nativeSkillsEnabled} scopedAgentIds=${JSON.stringify(nativeSkillAgentIds ?? null)} skillCommands=${skillCommands.length} totalCommandSpecs=${initialCommandCount} limit=${maxDiscordCommands}`,
+    );
+    if (skillCommands.length > 0) {
+      const namesPreview = skillCommands
+        .slice(0, 20)
+        .map((c) => c.name)
+        .join(", ");
+      const extra = skillCommands.length > 20 ? ` (+${skillCommands.length - 20} more)` : "";
+      runtime.log?.(
+        `discord[${account.accountId}]: diag skill names (first 20): ${namesPreview}${extra}`,
+      );
+    }
+  }
   if (nativeEnabled && nativeSkillsEnabled && commandSpecs.length > maxDiscordCommands) {
     skillCommands = [];
     commandSpecs = (listNativeCommandSpecsForConfigForTesting ?? listNativeCommandSpecsForConfig)(
@@ -822,6 +837,11 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
       warn(
         `discord: ${commandSpecs.length} commands exceeds limit; some commands may fail to deploy.`,
       ),
+    );
+  }
+  if ((shouldLogVerboseForTesting ?? shouldLogVerbose)()) {
+    runtime.log?.(
+      `discord[${account.accountId}]: diag final deploying total=${commandSpecs.length} skill=${skillCommands.length}`,
     );
   }
   const voiceManagerRef: { current: DiscordVoiceManager | null } = { current: null };
@@ -885,6 +905,7 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
         threadBindings,
       }),
     );
+    /* Disabled locally to reclaim Discord native command slots.
     if (nativeEnabled && voiceEnabled) {
       commands.push(
         createDiscordVoiceCommand({
@@ -898,6 +919,7 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
         }),
       );
     }
+    */
 
     // Initialize exec approvals handler if enabled
     const execApprovalsConfig = discordCfg.execApprovals ?? {};
