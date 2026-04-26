@@ -8,6 +8,7 @@ import {
 } from "@buape/carbon";
 import { GatewayCloseCodes, type GatewayPlugin } from "@buape/carbon/gateway";
 import { Routes } from "discord-api-types/v10";
+import { DEFAULT_ACCOUNT_ID } from "openclaw/plugin-sdk/account-id";
 import { CHANNEL_APPROVAL_NATIVE_RUNTIME_CONTEXT_CAPABILITY } from "openclaw/plugin-sdk/approval-handler-adapter-runtime";
 import type { ChannelRuntimeSurface } from "openclaw/plugin-sdk/channel-contract";
 import { registerChannelRuntimeContext } from "openclaw/plugin-sdk/channel-runtime-context";
@@ -18,6 +19,7 @@ import {
 } from "openclaw/plugin-sdk/command-auth";
 import {
   isNativeCommandsExplicitlyDisabled,
+  resolveDefaultAgentId,
   resolveNativeCommandsEnabled,
   resolveNativeSkillsEnabled,
 } from "openclaw/plugin-sdk/config-runtime";
@@ -167,6 +169,25 @@ function normalizeBooleanForTesting(value: unknown): boolean | undefined {
     return value;
   }
   return undefined;
+}
+
+function resolveNativeSkillAgentIdsForAccount(params: {
+  cfg: OpenClawConfig;
+  accountId: string;
+}): string[] | undefined {
+  const accountId = normalizeLowercaseStringOrEmpty(params.accountId);
+  if (!accountId) {
+    return undefined;
+  }
+  if (accountId === normalizeLowercaseStringOrEmpty(DEFAULT_ACCOUNT_ID)) {
+    return [resolveDefaultAgentId(params.cfg)];
+  }
+  const configuredAgentIds = Array.isArray(params.cfg.agents?.list)
+    ? params.cfg.agents.list
+        .map((entry) => entry?.id?.trim())
+        .filter((id): id is string => Boolean(id))
+    : [];
+  return configuredAgentIds.includes(accountId) ? [accountId] : undefined;
 }
 
 function resolveThreadBindingsEnabledForTesting(params: {
@@ -736,9 +757,16 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
   });
 
   const maxDiscordCommands = 100;
+  const nativeSkillAgentIds = resolveNativeSkillAgentIdsForAccount({
+    cfg,
+    accountId: account.accountId,
+  });
   let skillCommands =
     nativeEnabled && nativeSkillsEnabled
-      ? (listSkillCommandsForAgentsForTesting ?? listSkillCommandsForAgents)({ cfg })
+      ? (listSkillCommandsForAgentsForTesting ?? listSkillCommandsForAgents)({
+          cfg,
+          ...(nativeSkillAgentIds ? { agentIds: nativeSkillAgentIds } : {}),
+        })
       : [];
   let commandSpecs = nativeEnabled
     ? (listNativeCommandSpecsForConfigForTesting ?? listNativeCommandSpecsForConfig)(cfg, {
