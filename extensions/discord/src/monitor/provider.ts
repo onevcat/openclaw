@@ -9,6 +9,7 @@ import {
 import { GatewayCloseCodes, type GatewayPlugin } from "@buape/carbon/gateway";
 import { Routes } from "discord-api-types/v10";
 import { DEFAULT_ACCOUNT_ID } from "openclaw/plugin-sdk/account-id";
+import { resolveDefaultAgentId } from "openclaw/plugin-sdk/agent-runtime";
 import { CHANNEL_APPROVAL_NATIVE_RUNTIME_CONTEXT_CAPABILITY } from "openclaw/plugin-sdk/approval-handler-adapter-runtime";
 import type { ChannelRuntimeSurface } from "openclaw/plugin-sdk/channel-contract";
 import { registerChannelRuntimeContext } from "openclaw/plugin-sdk/channel-runtime-context";
@@ -21,7 +22,6 @@ import type { OpenClawConfig, ReplyToMode } from "openclaw/plugin-sdk/config-typ
 import { createConnectedChannelStatusPatch } from "openclaw/plugin-sdk/gateway-runtime";
 import {
   isNativeCommandsExplicitlyDisabled,
-  resolveDefaultAgentId,
   resolveNativeCommandsEnabled,
   resolveNativeSkillsEnabled,
 } from "openclaw/plugin-sdk/native-command-config-runtime";
@@ -119,9 +119,7 @@ let discordProviderSessionRuntimePromise: Promise<DiscordProviderSessionRuntimeM
 let pluginRuntimePromise: Promise<typeof import("openclaw/plugin-sdk/plugin-runtime")> | undefined;
 
 let fetchDiscordApplicationIdForTesting: typeof fetchDiscordApplicationId | undefined;
-type GetPluginCommandSpecsForTesting = (
-  ...args: Parameters<typeof getPluginCommandSpecs>
-) => ReturnType<typeof getPluginCommandSpecs>;
+type GetPluginCommandSpecsForTesting = GetPluginCommandSpecs;
 type ResolveDiscordAccountForTesting = (
   ...args: Parameters<typeof resolveDiscordAccount>
 ) => ReturnType<typeof resolveDiscordAccount>;
