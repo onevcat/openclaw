@@ -683,6 +683,70 @@ export async function runPluginInstallCommand(params: {
     return;
   }
 
+  if (!opts.link) {
+    const bundledPreNpmPlan = resolveBundledInstallPlanBeforeNpm({
+      rawSpec: raw,
+      findBundledSource: (lookup) => findBundledPluginSource({ lookup }),
+    });
+    if (bundledPreNpmPlan) {
+      await tracePluginLifecyclePhaseAsync(
+        "install execution",
+        () =>
+          installBundledPluginSource({
+            snapshot,
+            rawSpec: raw,
+            bundledSource: bundledPreNpmPlan.bundledSource,
+            warning: bundledPreNpmPlan.warning,
+            runtime,
+          }),
+        {
+          command: "install",
+          source: "bundled",
+          pluginId: bundledPreNpmPlan.bundledSource.pluginId,
+        },
+      );
+      return;
+    }
+
+    const officialExternalPlan = resolveOfficialExternalInstallPlanBeforeNpm({
+      rawSpec: raw,
+      findOfficialExternalPlugin: (pluginId) => {
+        const entry = getOfficialExternalPluginCatalogEntry(pluginId);
+        const resolvedPluginId = entry ? resolveOfficialExternalPluginId(entry) : undefined;
+        const install = entry ? resolveOfficialExternalPluginInstall(entry) : null;
+        const npmSpec = install?.npmSpec;
+        return resolvedPluginId && npmSpec
+          ? {
+              pluginId: resolvedPluginId,
+              npmSpec,
+              ...(install.expectedIntegrity
+                ? { expectedIntegrity: install.expectedIntegrity }
+                : {}),
+            }
+          : undefined;
+      },
+    });
+    if (officialExternalPlan) {
+      const npmResult = await tryInstallPluginOrHookPackFromNpmSpec({
+        snapshot,
+        installMode,
+        spec: officialExternalPlan.npmSpec,
+        pin: opts.pin,
+        safetyOverrides,
+        allowBundledFallback: false,
+        extensionsDir,
+        expectedPluginId: officialExternalPlan.pluginId,
+        expectedIntegrity: officialExternalPlan.expectedIntegrity,
+        trustedSourceLinkedOfficialInstall: true,
+        runtime,
+      });
+      if (!npmResult.ok) {
+        return runtime.exit(1);
+      }
+      return;
+    }
+  }
+
   const resolved = request.resolvedPath ?? request.normalizedSpec;
   if (fs.existsSync(resolved)) {
     if (opts.link) {
@@ -881,66 +945,6 @@ export async function runPluginInstallCommand(params: {
       `Plugin path not found: ${resolved}. Check the path, or install from npm with ${formatCliCommand("openclaw plugins install npm:<package>")}.`,
     );
     return runtime.exit(1);
-  }
-
-  const bundledPreNpmPlan = resolveBundledInstallPlanBeforeNpm({
-    rawSpec: raw,
-    findBundledSource: (lookup) => findBundledPluginSource({ lookup }),
-  });
-  if (bundledPreNpmPlan) {
-    await tracePluginLifecyclePhaseAsync(
-      "install execution",
-      () =>
-        installBundledPluginSource({
-          snapshot,
-          rawSpec: raw,
-          bundledSource: bundledPreNpmPlan.bundledSource,
-          warning: bundledPreNpmPlan.warning,
-          runtime,
-        }),
-      {
-        command: "install",
-        source: "bundled",
-        pluginId: bundledPreNpmPlan.bundledSource.pluginId,
-      },
-    );
-    return;
-  }
-
-  const officialExternalPlan = resolveOfficialExternalInstallPlanBeforeNpm({
-    rawSpec: raw,
-    findOfficialExternalPlugin: (pluginId) => {
-      const entry = getOfficialExternalPluginCatalogEntry(pluginId);
-      const resolvedPluginId = entry ? resolveOfficialExternalPluginId(entry) : undefined;
-      const install = entry ? resolveOfficialExternalPluginInstall(entry) : null;
-      const npmSpec = install?.npmSpec;
-      return resolvedPluginId && npmSpec
-        ? {
-            pluginId: resolvedPluginId,
-            npmSpec,
-            ...(install.expectedIntegrity ? { expectedIntegrity: install.expectedIntegrity } : {}),
-          }
-        : undefined;
-    },
-  });
-  if (officialExternalPlan) {
-    const npmResult = await tryInstallPluginOrHookPackFromNpmSpec({
-      snapshot,
-      installMode,
-      spec: officialExternalPlan.npmSpec,
-      pin: opts.pin,
-      safetyOverrides,
-      allowBundledFallback: false,
-      extensionsDir,
-      expectedPluginId: officialExternalPlan.pluginId,
-      expectedIntegrity: officialExternalPlan.expectedIntegrity,
-      trustedSourceLinkedOfficialInstall: true,
-      runtime,
-    });
-    if (!npmResult.ok) {
-      return runtime.exit(1);
-    }
-    return;
   }
 
   const clawhubSpec = parseClawHubPluginSpec(raw);
