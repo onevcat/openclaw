@@ -45,6 +45,7 @@ import {
 } from "openclaw/plugin-sdk/diagnostic-runtime";
 import { loadExecApprovals } from "openclaw/plugin-sdk/exec-approvals-runtime";
 import { pathExists } from "openclaw/plugin-sdk/security-runtime";
+import { resolveOpenClawRuntimeEnv } from "../../../../src/runtime/openclaw-env.js";
 import {
   resolveCodexAppServerForModelProvider,
   resolveCodexAppServerForOpenClawToolPolicy,
@@ -137,6 +138,7 @@ import {
   resolveOpenClawExecPolicyForCodexAppServer,
   shouldAutoApproveCodexAppServerApprovals,
   type CodexAppServerRuntimeOptions,
+  type CodexAppServerStartOptions,
   type OpenClawExecPolicyForCodexAppServer,
 } from "./config.js";
 import {
@@ -272,6 +274,12 @@ import { resolveCodexWebSearchPlan } from "./web-search.js";
 const CODEX_NATIVE_HOOK_RELAY_RENEW_INTERVAL_MS = 60_000;
 const CODEX_APP_SERVER_PROJECTED_CHARS_PER_TOKEN = 4;
 const CODEX_APP_SERVER_ACTIVE_NATIVE_TURN_WAIT_TIMEOUT_MS = 30_000;
+const CODEX_APP_SERVER_OPENCLAW_ENV_VARS = new Set([
+  "OPENCLAW_SHELL",
+  "OPENCLAW_AGENT_ID",
+  "OPENCLAW_SESSION_KEY",
+  "OPENCLAW_SESSION_ID",
+]);
 const ensuredCodexWorkspaceDirs = new Set<string>();
 
 function estimateCodexAppServerProjectedTurnTokens(params: {
@@ -375,6 +383,45 @@ function shouldAwaitCodexAgentEndHook(params: EmbeddedRunAttemptParams): boolean
   return !params.messageChannel && !params.messageProvider;
 }
 
+function withCodexAppServerOpenClawRuntimeEnv(
+  startOptions: CodexAppServerStartOptions,
+  params: { sessionAgentId: string; sandboxSessionKey: string; sessionId: string },
+): CodexAppServerStartOptions {
+  if (startOptions.transport !== "stdio") {
+    return startOptions;
+  }
+  const runtimeEnv = resolveOpenClawRuntimeEnv({
+    shell: "codex-app-server",
+    agentId: params.sessionAgentId,
+    sessionKey: params.sandboxSessionKey,
+    sessionId: params.sessionId,
+  });
+  const nextStartOptions: CodexAppServerStartOptions = {
+    ...startOptions,
+    env: {
+      ...startOptions.env,
+      ...runtimeEnv,
+    },
+  };
+  const clearEnv = withoutClearedOpenClawRuntimeEnv(startOptions.clearEnv);
+  if (clearEnv) {
+    nextStartOptions.clearEnv = clearEnv;
+  } else {
+    delete nextStartOptions.clearEnv;
+  }
+  return nextStartOptions;
+}
+
+function withoutClearedOpenClawRuntimeEnv(clearEnv: string[] | undefined): string[] | undefined {
+  if (!clearEnv) {
+    return undefined;
+  }
+  const filtered = clearEnv.filter(
+    (envVar) => !CODEX_APP_SERVER_OPENCLAW_ENV_VARS.has(envVar.trim().toUpperCase()),
+  );
+  return filtered.length === clearEnv.length ? clearEnv : filtered;
+}
+
 async function runCodexAgentEndHook(
   params: EmbeddedRunAttemptParams,
   hookParams: CodexAgentEndHookParams,
@@ -450,6 +497,16 @@ export async function runCodexAppServerAttempt(
     agentId: sessionAgentId,
   });
   const agentDir = params.agentDir ?? resolveAgentDir(params.config ?? {}, sessionAgentId);
+  const appServerStart = withCodexAppServerOpenClawRuntimeEnv(appServer.start, {
+    sessionAgentId,
+    sandboxSessionKey,
+    sessionId: params.sessionId,
+  });
+  const appServerWithOpenClawEnv: CodexAppServerRuntimeOptions = {
+    ...appServer,
+    start: appServerStart,
+  };
+  pluginAppServer = appServerWithOpenClawEnv;
   preDynamicStartupStages.mark("session-agent");
   const activeContextEngine = isActiveHarnessContextEngine(params.contextEngine)
     ? params.contextEngine
@@ -637,7 +694,7 @@ export async function runCodexAppServerAttempt(
   const startupEnvApiKeyCacheKey = startupAuthProfileId
     ? undefined
     : resolveCodexAppServerFallbackApiKeyCacheKey({
-        startOptions: appServer.start,
+        startOptions: appServerStart,
       });
   preDynamicStartupStages.mark("auth-cache");
   const bundleMcpThreadConfig = await loadCodexBundleMcpThreadConfig({
@@ -1430,7 +1487,7 @@ export async function runCodexAppServerAttempt(
     });
     const startupResult = await startCodexAttemptThread({
       attemptClientFactory,
-      appServer,
+      appServer: appServerWithOpenClawEnv,
       pluginConfig,
       computerUseConfig,
       startupAuthProfileId,
