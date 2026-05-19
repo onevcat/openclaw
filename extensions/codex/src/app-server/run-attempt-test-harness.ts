@@ -252,6 +252,7 @@ export function createAppServerHarness(
   ) => Promise<unknown>,
   options: {
     onStart?: (authProfileId: string | undefined, agentDir: string | undefined) => void;
+    onStartOptions?: (startOptions: unknown) => void;
   } = {},
 ) {
   const requests: Array<{ method: string; params: unknown }> = [];
@@ -263,7 +264,8 @@ export function createAppServerHarness(
     return requestImpl(method, params, requestOptions as { signal?: AbortSignal } | undefined);
   });
 
-  setCodexAppServerClientFactoryForTest(async (_startOptions, authProfileId, agentDir) => {
+  setCodexAppServerClientFactoryForTest(async (startOptions, authProfileId, agentDir) => {
+    options.onStartOptions?.(startOptions);
     options.onStart?.(authProfileId, agentDir);
     return {
       getServerVersion: () => "0.132.0",
@@ -364,6 +366,7 @@ export function createStartedThreadHarness(
   ) => Promise<unknown> = async () => undefined,
   options: {
     onStart?: (authProfileId: string | undefined, agentDir: string | undefined) => void;
+    onStartOptions?: (startOptions: unknown) => void;
   } = {},
 ) {
   return createAppServerHarness(async (method, params, requestOptions) => {
