@@ -3599,6 +3599,44 @@ describe("runCodexAppServerAttempt", () => {
     expect(queueActiveRunMessageForTest("session-1", "after timeout")).toBe(false);
   });
 
+  it("injects OpenClaw runtime env into Codex app-server start options", async () => {
+    let seenStartOptions:
+      | { env?: Record<string, string | undefined>; clearEnv?: string[] }
+      | undefined;
+    const harness = createStartedThreadHarness(undefined, {
+      onStartOptions: (startOptions) => {
+        seenStartOptions = startOptions as typeof seenStartOptions;
+      },
+    });
+    const params = createParams(
+      path.join(tempDir, "session.jsonl"),
+      path.join(tempDir, "workspace"),
+    );
+    params.agentId = "agent2";
+    params.sessionKey = "agent:agent2:discord:default:direct:onevcat";
+    params.sandboxSessionKey = "agent:agent2:discord:default:direct:onevcat:sandbox";
+    params.sessionId = "session-uuid-123";
+
+    const run = runCodexAppServerAttempt(params, {
+      pluginConfig: {
+        appServer: {
+          clearEnv: ["OPENCLAW_AGENT_ID", "OPENCLAW_SESSION_KEY", "FOO"],
+        },
+      },
+    });
+    await harness.waitForMethod("turn/start");
+    await harness.completeTurn({ threadId: "thread-1", turnId: "turn-1" });
+    await run;
+
+    expect(seenStartOptions?.env).toMatchObject({
+      OPENCLAW_SHELL: "codex-app-server",
+      OPENCLAW_AGENT_ID: "agent2",
+      OPENCLAW_SESSION_KEY: "agent:agent2:discord:default:direct:onevcat:sandbox",
+      OPENCLAW_SESSION_ID: "session-uuid-123",
+    });
+    expect(seenStartOptions?.clearEnv).toEqual(["FOO"]);
+  });
+
   it("passes the selected auth profile into app-server startup", async () => {
     const seenAuthProfileIds: Array<string | undefined> = [];
     const seenAgentDirs: Array<string | undefined> = [];
