@@ -46,6 +46,7 @@ import {
 import { markAuthProfileBlockedUntil, resolveAgentDir } from "openclaw/plugin-sdk/agent-runtime";
 import { emitTrustedDiagnosticEvent } from "openclaw/plugin-sdk/diagnostic-runtime";
 import { pathExists } from "openclaw/plugin-sdk/security-runtime";
+import { resolveOpenClawRuntimeEnv } from "../../../../src/runtime/openclaw-env.js";
 import { defaultCodexAppInventoryCache } from "./app-inventory-cache.js";
 import { handleCodexAppServerApprovalRequest } from "./approval-bridge.js";
 import {
@@ -74,6 +75,7 @@ import {
   resolveCodexAppServerRuntimeOptions,
   withMcpElicitationsApprovalPolicy,
   type CodexAppServerRuntimeOptions,
+  type CodexAppServerStartOptions,
   type CodexPluginConfig,
 } from "./config.js";
 import {
@@ -181,6 +183,12 @@ const CODEX_NATIVE_HOOK_RELAY_RENEW_INTERVAL_MS = 60_000;
 const CODEX_STEER_ALL_DEBOUNCE_MS = 500;
 const LOG_FIELD_MAX_LENGTH = 160;
 const CODEX_NATIVE_PROJECT_DOC_BASENAMES = new Set(["agents.md"]);
+const CODEX_APP_SERVER_OPENCLAW_ENV_VARS = new Set([
+  "OPENCLAW_SHELL",
+  "OPENCLAW_AGENT_ID",
+  "OPENCLAW_SESSION_KEY",
+  "OPENCLAW_SESSION_ID",
+]);
 const CODEX_NATIVE_HOOK_RELAY_EVENTS_WITH_APP_SERVER_APPROVALS =
   CODEX_NATIVE_HOOK_RELAY_EVENTS.filter((event) => event !== "permission_request");
 const CODEX_BOOTSTRAP_CONTEXT_ORDER = new Map<string, number>([
@@ -230,6 +238,45 @@ function emitCodexAppServerEvent(
     // canonical app-server turn lifecycle.
     embeddedAgentLog.debug("codex app-server agent event handler threw", { error });
   }
+}
+
+function withCodexAppServerOpenClawRuntimeEnv(
+  startOptions: CodexAppServerStartOptions,
+  params: { sessionAgentId: string; sandboxSessionKey: string; sessionId: string },
+): CodexAppServerStartOptions {
+  if (startOptions.transport !== "stdio") {
+    return startOptions;
+  }
+  const runtimeEnv = resolveOpenClawRuntimeEnv({
+    shell: "codex-app-server",
+    agentId: params.sessionAgentId,
+    sessionKey: params.sandboxSessionKey,
+    sessionId: params.sessionId,
+  });
+  const nextStartOptions: CodexAppServerStartOptions = {
+    ...startOptions,
+    env: {
+      ...startOptions.env,
+      ...runtimeEnv,
+    },
+  };
+  const clearEnv = withoutClearedOpenClawRuntimeEnv(startOptions.clearEnv);
+  if (clearEnv) {
+    nextStartOptions.clearEnv = clearEnv;
+  } else {
+    delete nextStartOptions.clearEnv;
+  }
+  return nextStartOptions;
+}
+
+function withoutClearedOpenClawRuntimeEnv(clearEnv: string[] | undefined): string[] | undefined {
+  if (!clearEnv) {
+    return undefined;
+  }
+  const filtered = clearEnv.filter(
+    (envVar) => !CODEX_APP_SERVER_OPENCLAW_ENV_VARS.has(envVar.trim().toUpperCase()),
+  );
+  return filtered.length === clearEnv.length ? clearEnv : filtered;
 }
 
 function collectTerminalAssistantText(result: EmbeddedRunAttemptResult): string {
@@ -816,13 +863,23 @@ export async function runCodexAppServerAttempt(
     agentId: params.agentId,
   });
   const agentDir = params.agentDir ?? resolveAgentDir(params.config ?? {}, sessionAgentId);
+  const appServerStart = withCodexAppServerOpenClawRuntimeEnv(appServer.start, {
+    sessionAgentId,
+    sandboxSessionKey,
+    sessionId: params.sessionId,
+  });
+  const appServerWithOpenClawEnv: CodexAppServerRuntimeOptions = {
+    ...appServer,
+    start: appServerStart,
+  };
+  pluginAppServer = appServerWithOpenClawEnv;
   let startupBinding = await readCodexAppServerBinding(params.sessionFile);
   const startupBindingAuthProfileId = startupBinding?.authProfileId;
   startupBinding = await rotateOversizedCodexAppServerStartupBinding({
     binding: startupBinding,
     sessionFile: params.sessionFile,
     agentDir,
-    codexHome: appServer.start.env?.CODEX_HOME,
+    codexHome: appServerStart.env?.CODEX_HOME,
     config: params.config,
   });
   const startupAuthProfileCandidate =
@@ -872,7 +929,7 @@ export async function runCodexAppServerAttempt(
   const startupEnvApiKeyCacheKey = startupAuthProfileId
     ? undefined
     : resolveCodexAppServerEnvApiKeyCacheKey({
-        startOptions: appServer.start,
+        startOptions: appServerStart,
       });
   const bundleMcpThreadConfig = await loadCodexBundleMcpThreadConfig({
     workspaceDir: effectiveWorkspace,
@@ -1192,10 +1249,12 @@ export async function runCodexAppServerAttempt(
     pluginAppServer =
       resolvedPluginPolicy?.enabled === true
         ? {
-            ...appServer,
-            approvalPolicy: withMcpElicitationsApprovalPolicy(appServer.approvalPolicy),
+            ...appServerWithOpenClawEnv,
+            approvalPolicy: withMcpElicitationsApprovalPolicy(
+              appServerWithOpenClawEnv.approvalPolicy,
+            ),
           }
-        : appServer;
+        : appServerWithOpenClawEnv;
     ({ client, thread } = await withCodexStartupTimeout({
       timeoutMs: startupTimeoutMs,
       signal: runAbortController.signal,
@@ -1203,7 +1262,7 @@ export async function runCodexAppServerAttempt(
         let attemptedClient: CodexAppServerClient | undefined;
         const startupAttempt = async () => {
           const startupClient = await attemptClientFactory(
-            appServer.start,
+            appServerStart,
             startupAuthProfileId,
             agentDir,
             params.config,

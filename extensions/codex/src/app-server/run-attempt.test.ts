@@ -56,6 +56,8 @@ import {
   startOrResumeThread,
 } from "./thread-lifecycle.js";
 
+type CodexAppServerClientFactoryStartOptions = Parameters<CodexAppServerClientFactory>[0];
+
 let tempDir: string;
 let codexAppServerClientFactoryForTest: CodexAppServerClientFactory | undefined;
 const fastWait = { interval: 1, timeout: 5_000 } as const;
@@ -234,6 +236,7 @@ function createAppServerHarness(
   requestImpl: (method: string, params: unknown) => Promise<unknown>,
   options: {
     onStart?: (authProfileId: string | undefined, agentDir: string | undefined) => void;
+    onStartOptions?: (startOptions: CodexAppServerClientFactoryStartOptions) => void;
   } = {},
 ) {
   const requests: Array<{ method: string; params: unknown }> = [];
@@ -246,6 +249,7 @@ function createAppServerHarness(
   });
 
   setCodexAppServerClientFactoryForTest(async (_startOptions, authProfileId, agentDir) => {
+    options.onStartOptions?.(_startOptions);
     options.onStart?.(authProfileId, agentDir);
     return {
       request,
@@ -320,6 +324,7 @@ function createStartedThreadHarness(
   requestImpl: (method: string, params: unknown) => Promise<unknown> = async () => undefined,
   options: {
     onStart?: (authProfileId: string | undefined, agentDir: string | undefined) => void;
+    onStartOptions?: (startOptions: CodexAppServerClientFactoryStartOptions) => void;
   } = {},
 ) {
   return createAppServerHarness(async (method, params) => {
@@ -606,6 +611,42 @@ describe("runCodexAppServerAttempt", () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     await fs.rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("injects OpenClaw runtime env into Codex app-server start options", async () => {
+    let seenStartOptions: CodexAppServerClientFactoryStartOptions | undefined;
+    const harness = createStartedThreadHarness(undefined, {
+      onStartOptions: (startOptions) => {
+        seenStartOptions = startOptions;
+      },
+    });
+    const params = createParams(
+      path.join(tempDir, "session.jsonl"),
+      path.join(tempDir, "workspace"),
+    );
+    params.agentId = "agent2";
+    params.sessionKey = "agent:agent2:discord:default:direct:onevcat";
+    params.sandboxSessionKey = "agent:agent2:discord:default:direct:onevcat:sandbox";
+    params.sessionId = "session-uuid-123";
+
+    const run = runCodexAppServerAttempt(params, {
+      pluginConfig: {
+        appServer: {
+          clearEnv: ["OPENCLAW_AGENT_ID", "OPENCLAW_SESSION_KEY", "FOO"],
+        },
+      },
+    });
+    await harness.waitForMethod("turn/start");
+    await harness.completeTurn({ threadId: "thread-1", turnId: "turn-1" });
+    await run;
+
+    expect(seenStartOptions?.env).toMatchObject({
+      OPENCLAW_SHELL: "codex-app-server",
+      OPENCLAW_AGENT_ID: "agent2",
+      OPENCLAW_SESSION_KEY: "agent:agent2:discord:default:direct:onevcat:sandbox",
+      OPENCLAW_SESSION_ID: "session-uuid-123",
+    });
+    expect(seenStartOptions?.clearEnv).toEqual(["FOO"]);
   });
 
   it("filters Codex-native dynamic tools from app-server tool exposure", () => {
