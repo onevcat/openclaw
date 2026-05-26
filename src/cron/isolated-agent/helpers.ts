@@ -49,6 +49,8 @@ const CRON_DENIAL_CASE_INSENSITIVE_TOKENS = [
   "did not run",
   "was denied",
 ] as const;
+const HOOK_RESULT_OPEN_TAG = "<openclaw_hook_result>";
+const HOOK_RESULT_CLOSE_TAG = "</openclaw_hook_result>";
 
 export function detectCronDenialToken(text: string | undefined): string | undefined {
   const normalized = normalizeOptionalString(text);
@@ -88,6 +90,13 @@ function resolveCronDenialSignal(
 
 function formatCronDenialSignal(signal: CronDenialSignal): string {
   return `cron classifier: denial token "${signal.token}" detected in ${signal.field}`;
+}
+
+function containsTerminalHookResult(text: string | undefined): boolean {
+  if (!text) {
+    return false;
+  }
+  return text.includes(HOOK_RESULT_OPEN_TAG) && text.includes(HOOK_RESULT_CLOSE_TAG);
 }
 
 function normalizeCronFailureSignal(
@@ -351,9 +360,13 @@ export function resolveCronPayloadOutcome(params: {
   const fatalDeliveryPayload = fatalDeliveryText
     ? ({ text: fatalDeliveryText, isError: true } satisfies DeliveryPayload)
     : undefined;
+  const callbackOutputText =
+    fatalDeliveryText && containsTerminalHookResult(outputText)
+      ? outputText
+      : (fatalDeliveryText ?? outputText);
   return {
     summary: fatalDeliveryText ? (pickSummaryFromOutput(fatalDeliveryText) ?? summary) : summary,
-    outputText: fatalDeliveryText ?? outputText,
+    outputText: callbackOutputText,
     synthesizedText: fatalDeliveryText ?? synthesizedText,
     deliveryPayload: fatalDeliveryPayload ?? deliveryPayload,
     deliveryPayloads: fatalDeliveryPayload ? [fatalDeliveryPayload] : resolvedDeliveryPayloads,
