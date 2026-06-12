@@ -497,16 +497,6 @@ export async function runCodexAppServerAttempt(
     agentId: sessionAgentId,
   });
   const agentDir = params.agentDir ?? resolveAgentDir(params.config ?? {}, sessionAgentId);
-  const appServerStart = withCodexAppServerOpenClawRuntimeEnv(appServer.start, {
-    sessionAgentId,
-    sandboxSessionKey,
-    sessionId: params.sessionId,
-  });
-  const appServerWithOpenClawEnv: CodexAppServerRuntimeOptions = {
-    ...appServer,
-    start: appServerStart,
-  };
-  pluginAppServer = appServerWithOpenClawEnv;
   preDynamicStartupStages.mark("session-agent");
   const activeContextEngine = isActiveHarnessContextEngine(params.contextEngine)
     ? params.contextEngine
@@ -668,10 +658,19 @@ export async function runCodexAppServerAttempt(
     env: process.env,
     agentDir,
   });
-  pluginAppServer = appServer;
+  const appServerStart = withCodexAppServerOpenClawRuntimeEnv(appServer.start, {
+    sessionAgentId,
+    sandboxSessionKey,
+    sessionId: params.sessionId,
+  });
+  const appServerWithOpenClawEnv: CodexAppServerRuntimeOptions = {
+    ...appServer,
+    start: appServerStart,
+  };
+  pluginAppServer = appServerWithOpenClawEnv;
   nativeHookRelayEvents = resolveCodexNativeHookRelayEvents({
     configuredEvents: options.nativeHookRelay?.events,
-    appServer,
+    appServer: appServerWithOpenClawEnv,
   });
   const runtimeParams = {
     ...params,
