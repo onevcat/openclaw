@@ -837,7 +837,6 @@ export function createOpenClawCodingTools(options?: {
           channel: options?.messageProvider,
           accountId: options?.agentAccountId,
         }),
-        sessionId: options?.sessionId,
         messageProvider: options?.messageProvider,
         currentChannelId: options?.currentChannelId,
         currentThreadTs: options?.currentThreadTs,
